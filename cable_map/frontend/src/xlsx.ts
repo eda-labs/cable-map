@@ -1,7 +1,7 @@
 import type { Cell } from 'write-excel-file/browser';
 import type { LagInfo, Topology } from './domain/topology/contract';
 import { timestampedDownloadFilename } from './download-filename';
-import { edgeRemote } from './edge-remote';
+import { edgeFarEnd, edgeRemote } from './edge-remote';
 
 // readable LAG classification for the spreadsheet's LAG column
 const lagLabel = (lag?: LagInfo): string =>
@@ -48,8 +48,8 @@ export async function exportXlsx(topo: Topology, nodeIds: string[]): Promise<voi
           r.label,
           r.type === 'interSwitch' ? 'ISL' : r.type,
           lagLabel(r.lag ? topo.lags[r.lag] : undefined) || null,
-          r.type === 'edge' ? (edgeRemote.get(id, r.label, 'node') || null) : (r.remoteNode || r.peer || null),
-          r.type === 'edge' ? (edgeRemote.get(id, r.label, 'port') || null) : (r.remotePort || null),
+          (r.type === 'edge' && edgeRemote.get(id, r.label, 'node')) || edgeFarEnd(r, 'node') || null,
+          (r.type === 'edge' && edgeRemote.get(id, r.label, 'port')) || edgeFarEnd(r, 'port') || null,
           r.desc || null,
           r.operationalState || null,
           r.lldpPeer || null,

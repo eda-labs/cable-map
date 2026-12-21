@@ -1,9 +1,10 @@
 import type { Edge as RFEdge } from '@xyflow/react';
 import { breakoutChannel, edaPhysicalAlias, shortPortLabel } from '../domain/ports/interfaceNames';
 import type { LagInfo, LldpStatus, Row } from '../domain/topology/contract';
+import { groupState, linkStateOf, worseState, type LinkState } from '../domain/topology/linkState';
 import { worseLldp } from './constants';
 import { compactSwitchHandle, portHandle } from './geometry';
-import type { CableKind, EndpointData, GraphEndpoint, PortInfo } from './types';
+import type { CableEdgeData, CableKind, EndpointData, GraphEndpoint, PortInfo } from './types';
 
 type EndpointMember = {
   port: string;
@@ -12,6 +13,7 @@ type EndpointMember = {
   remotePort: string;
   label: string;
   lldp: LldpStatus;
+  state: LinkState;
 };
 
 type EndpointAccum = {
@@ -28,7 +30,7 @@ type IslBundle = {
   parent: string;
   side: 'top' | 'bottom';
   lldp: LldpStatus;
-  cables: Map<string, { childPort: string; parentPort: string; childChannel?: number; parentChannel?: number; childLabel: string; parentLabel: string }>;
+  cables: Map<string, { state: LinkState; childPort: string; parentPort: string; childChannel?: number; parentChannel?: number; childLabel: string; parentLabel: string }>;
 };
 
 export type EndpointGroups = Map<string, EndpointAccum>;
@@ -63,6 +65,7 @@ export function addEndpointMember(groups: EndpointGroups, node: string, row: Row
       remotePort: row.remotePort,
       label: row.label,
       lldp: row.lldpStatus ?? 'none',
+      state: linkStateOf(row.operationalState),
     });
 }
 
@@ -96,6 +99,7 @@ export function addCompactEndpointPort({
     desc: row.desc,
     cableId: sid,
     lldp: row.lldpStatus ?? 'none',
+    state: linkStateOf(row.operationalState),
   });
 }
 
@@ -140,6 +144,7 @@ export function addIslBundleMember({
   }).get(bid)!;
   bundle.lldp = worseLldp(bundle.lldp, row.lldpStatus ?? 'none');
   bundle.cables.set(cableId, {
+    state: worseState(bundle.cables.get(cableId)?.state ?? 'up', linkStateOf(row.operationalState)),
     childPort: aPort,
     parentPort: bPort,
     childChannel: aChannel,
@@ -179,8 +184,9 @@ export function realizeIslBundles({
         b: cables.map((c) => c.parentLabel).join(', '),
         count: cables.length,
         lldp: b.lldp,
+        state: groupState(cables.map((c) => c.state)),
         fast,
-      },
+      } satisfies CableEdgeData,
     });
     link(b.id, b.child, b.parent, cables.flatMap((c) => [
       `${b.child}:${c.childPort}${c.childChannel ? `_${c.childChannel}` : ''}`,
@@ -217,6 +223,7 @@ export function realizeEndpointGroups({
     const allMembers = [...a.portsByNode.values()].flat();
     const remotePort = allMembers[0].remotePort;
     const epLldp = allMembers.reduce<LldpStatus>((acc, m) => worseLldp(acc, m.lldp), 'ok');
+    const epState = groupState(allMembers.map((m) => m.state));
     endpoints.push({
       id: epId,
       leaves,
@@ -230,6 +237,7 @@ export function realizeEndpointGroups({
         lacp: lag?.lacp,
         mode: lag?.mode,
         lldp: epLldp,
+        state: epState,
       },
     });
     const labels = allMembers.flatMap((x) => {
@@ -253,6 +261,7 @@ export function realizeEndpointGroups({
           desc: m.desc,
           cableId: sid,
           lldp: m.lldp,
+          state: m.state,
         });
         rfEdges.push({
           id: sid,
@@ -261,7 +270,7 @@ export function realizeEndpointGroups({
           type: 'cable',
           sourceHandle: compact ? compactSwitchHandle('bottom') : portHandle(m.port, m.channel),
           targetHandle: 'in',
-          data: { kind, a: shortPortLabel(m.label), b: m.remotePort || a.label, lldp: m.lldp, fast: compact },
+          data: { kind, a: shortPortLabel(m.label), b: m.remotePort || a.label, lldp: m.lldp, state: m.state, fast: compact } satisfies CableEdgeData,
         });
         link(sid, node, epId, [`${node}:${m.port}${m.channel ? `_${m.channel}` : ''}`]);
       }

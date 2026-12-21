@@ -10,10 +10,12 @@ import SwitchNode from '../SwitchNode';
 import EndpointNode from '../EndpointNode';
 import CableEdge from '../edges/CableEdge';
 import TraceHud from '../TraceHud';
+import LinkPopover from './LinkPopover';
 import GLEdges from '../edges/GLEdges';
 import WebGLNodeLayer from '../WebGLNodeLayer';
 import CanvasLegend from './CanvasLegend';
 import { trace } from '../trace';
+import { linkHover } from '../stores/linkHover';
 import { edgeRoute, useGroupedEdges } from '../edges/edgeRoute';
 import { useLldp } from '../lldp';
 import { edgeLinkModeIcon, edgeLinkModeTitle, type EdgeLinkMode } from '../lib/edgeLinks';
@@ -88,7 +90,8 @@ function FlowCanvas({
       }}
       onEdgeClick={(_, e) => trace.pin(`cable:${e.id}`)}
       onEdgeMouseEnter={(_, e) => trace.hover(`cable:${e.id}`)}
-      onEdgeMouseLeave={() => trace.hover(null)}
+      onEdgeMouseMove={(event, e) => linkHover.set(e.id, event.clientX, event.clientY)}
+      onEdgeMouseLeave={() => { trace.hover(null); linkHover.set(null); }}
       onSelectionChange={onSelectionChange}
       onPaneClick={() => { onClearSelection(); trace.clear(); onOpenNode(null); }}
       onMove={largeTopology ? (_, nextViewport) => onViewportChange(nextViewport) : undefined}
@@ -99,6 +102,7 @@ function FlowCanvas({
     >
       <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
       <TraceHud />
+      <LinkPopover nodes={displayNodes} edges={displayEdges} />
       {webglEdges && (
         <GLEdges
           nodes={displayNodes}

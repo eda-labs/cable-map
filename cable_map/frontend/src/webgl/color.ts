@@ -1,4 +1,4 @@
-import { CABLE_COLOR, LLDP_COLOR } from '../graph/constants';
+import { CABLE_COLOR, OVERLAY_COLOR } from '../graph/constants';
 
 export type RgbColor = [number, number, number];
 export type RgbaColor = [number, number, number, number];
@@ -43,9 +43,12 @@ export function resolveNodePalette(themeKey: string) {
     edge: resolveRgbaColor(CABLE_COLOR.edge, themeKey),
     lag: resolveRgbaColor(CABLE_COLOR.lag, themeKey),
     mlag: resolveRgbaColor(CABLE_COLOR.mlag, themeKey),
-    ok: resolveRgbaColor(LLDP_COLOR.ok, themeKey),
-    mismatch: resolveRgbaColor(LLDP_COLOR.mismatch, themeKey),
-    none: resolveRgbaColor(LLDP_COLOR.none, themeKey),
+    ok: resolveRgbaColor(OVERLAY_COLOR.ok, themeKey),
+    present: resolveRgbaColor(OVERLAY_COLOR.present, themeKey),
+    mismatch: resolveRgbaColor(OVERLAY_COLOR.mismatch, themeKey),
+    none: resolveRgbaColor(OVERLAY_COLOR.none, themeKey),
+    degraded: resolveRgbaColor(OVERLAY_COLOR.degraded, themeKey),
+    down: resolveRgbaColor(OVERLAY_COLOR.down, themeKey),
   };
 }
 

@@ -2,7 +2,7 @@
 // Code generated from operators/cable-map/internal/topology/contract.go by tygo. DO NOT EDIT.
 // Regenerate with `make ts-contract`.
 /* eslint-disable */
-export type LldpStatus = 'ok' | 'mismatch' | 'none';
+export type LldpStatus = 'ok' | 'present' | 'mismatch' | 'none';
 
 //////////
 // source: contract.go
@@ -40,7 +40,7 @@ export interface Row {
   lag?: string; // LAG resource name (lag-…) when bundled
   peer?: string; // endpoint label for edge links with no remote node
   operationalState?: string; // physical member state reported by EDA
-  lldpStatus: LldpStatus; // "ok" | "mismatch" | "none" — always emitted
+  lldpStatus: LldpStatus; // "ok" | "present" (neighbour seen, nothing to check it against) | "mismatch" | "none" — always emitted
   lldpPeer?: string; // "node port[, node port]"
 }
 export interface LagMember {

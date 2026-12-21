@@ -5,3 +5,5 @@ export * from './endpointGrouping';
 export * from './meta';
 export * from './geometry';
 export * from './build';
+export * from './cages';
+export * from './linkDetails';

@@ -236,7 +236,7 @@ function AppToolbar({
           </Tooltip>
         )}
         {ready && (
-          <Tooltip title={lldpOn ? 'Hide LLDP overlay' : 'Show LLDP overlay (neighbour match / mismatch)'}>
+          <Tooltip title={lldpOn ? 'Hide live state' : 'Show live state'}>
             <IconButton size="small" sx={{ color: lldpOn ? 'success.main' : 'text.primary' }} onClick={() => lldpStore.toggle()}>
               <SensorsIcon fontSize="small" />
             </IconButton>

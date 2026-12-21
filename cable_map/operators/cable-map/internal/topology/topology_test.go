@@ -337,3 +337,90 @@ func TestGoldenTopologyFixture(t *testing.T) {
 		t.Fatal("golden topology has no multihomed endpoint LAGs on breakout channels")
 	}
 }
+
+// An edge link has no configured far end, so the row takes it from the neighbour LLDP saw on the
+// port; a far end the topolink does name wins, and several neighbours on one port stay unresolved.
+func TestEdgeRowRemoteFromLLDP(t *testing.T) {
+	nodes := []RawNode{{Name: "leaf1"}}
+	ifaces := []RawIface{{StatusMembers: []IfStatusMember{
+		{Node: "leaf1", Interface: "ethernet-1-3", OperationalState: "Up", Neighbors: []IfNeighbor{{Node: "server-a", Interface: "ens1f0"}}},
+		{Node: "leaf1", Interface: "ethernet-1-4", OperationalState: "Up", Neighbors: []IfNeighbor{{Node: "server-b", Interface: "eth0"}}},
+		{Node: "leaf1", Interface: "ethernet-1-5", OperationalState: "Up", Neighbors: []IfNeighbor{{Node: "vm-1", Interface: "eth0"}, {Node: "vm-2", Interface: "eth0"}}},
+	}}}
+	edge := func(name, iface string, remote LinkEnd) RawLink {
+		return RawLink{Name: name, Links: []LinkEntry{{Type: "edge", Local: LinkEnd{Node: "leaf1", Interface: iface}, Remote: remote}}}
+	}
+	links := []RawLink{
+		edge("leaf1-edge-rack7", "ethernet-1-3", LinkEnd{}),
+		edge("leaf1-ethernet-1-4", "ethernet-1-4", LinkEnd{Node: "testman", Interface: "eth3"}),
+		edge("leaf1-ethernet-1-5", "ethernet-1-5", LinkEnd{}),
+		edge("leaf1-ethernet-1-6", "ethernet-1-6", LinkEnd{}),
+	}
+	table := nodeByName(BuildTopology(nodes, links, ifaces, nil, nil), "leaf1").Table
+	for _, want := range []struct{ label, node, port, peer string }{
+		{"ethernet-1-3", "server-a", "ens1f0", "rack7"},
+		{"ethernet-1-4", "testman", "eth3", ""},
+		{"ethernet-1-5", "", "", "ethernet-1-5"},
+		{"ethernet-1-6", "", "", "ethernet-1-6"},
+	} {
+		r, ok := findRow(table, want.label)
+		if !ok {
+			t.Fatalf("missing %s row", want.label)
+		}
+		if r.RemoteNode != want.node || r.RemotePort != want.port || r.Peer != want.peer {
+			t.Errorf("%s: remote=%q/%q peer=%q, want %q/%q peer=%q", want.label, r.RemoteNode, r.RemotePort, r.Peer, want.node, want.port, want.peer)
+		}
+	}
+}
+
+// EDA's own verdict on a port's neighbour decides the row status; the neighbour is compared here
+// only when EDA reports no verdict.
+func TestLldpStatusFromEDAVerdict(t *testing.T) {
+	nodes := []RawNode{{Name: "leaf1"}, {Name: "spine1"}}
+	member := func(iface, verdict string, nbr ...IfNeighbor) IfStatusMember {
+		return IfStatusMember{Node: "leaf1", Interface: iface, OperationalState: "Up", LldpState: verdict, Neighbors: nbr}
+	}
+	ifaces := []RawIface{{StatusMembers: []IfStatusMember{
+		member("ethernet-1-1", "Misaligned", IfNeighbor{Node: "testman", Interface: "eth4"}),
+		member("ethernet-1-2", "Present", IfNeighbor{Node: "server-a", Interface: "ens1f0"}),
+		member("ethernet-1-3", "NotPresent"),
+		member("ethernet-1-4", "N/A"),
+		member("ethernet-1-5", "Aligned", IfNeighbor{Node: "spine1.dc.example", Interface: "ethernet-1/5"}),
+		member("ethernet-1-6", "Misaligned", IfNeighbor{Node: "spine1", Interface: "ethernet-1-6"}),
+		member("ethernet-1-7", "", IfNeighbor{Node: "spine1", Interface: "ethernet-1-9"}),
+		member("ethernet-1-8", "", IfNeighbor{Node: "testman", Interface: "eth4"}),
+	}}}
+	link := func(typ, iface string, remote LinkEnd) RawLink {
+		return RawLink{Name: "leaf1-" + iface, Links: []LinkEntry{{Type: typ, Local: LinkEnd{Node: "leaf1", Interface: iface}, Remote: remote}}}
+	}
+	spine := func(iface string) LinkEnd { return LinkEnd{Node: "spine1", Interface: iface} }
+	links := []RawLink{
+		link("edge", "ethernet-1-1", LinkEnd{Node: "testman", Interface: "eth9"}),
+		link("edge", "ethernet-1-2", LinkEnd{}),
+		link("edge", "ethernet-1-3", LinkEnd{}),
+		link("edge", "ethernet-1-4", LinkEnd{}),
+		link("interSwitch", "ethernet-1-5", spine("ethernet-1-5")),
+		link("interSwitch", "ethernet-1-6", spine("ethernet-1-6")),
+		link("interSwitch", "ethernet-1-7", spine("ethernet-1-7")),
+		link("edge", "ethernet-1-8", LinkEnd{Node: "testman", Interface: "eth9"}),
+	}
+	table := nodeByName(BuildTopology(nodes, links, ifaces, nil, nil), "leaf1").Table
+	for _, want := range []struct{ label, status, why string }{
+		{"ethernet-1-1", "mismatch", "EDA says an edge link's neighbour is not the documented one"},
+		{"ethernet-1-2", "present", "EDA sees a neighbour it cannot check"},
+		{"ethernet-1-3", "none", "EDA sees no neighbour"},
+		{"ethernet-1-4", "none", "LLDP is off"},
+		{"ethernet-1-5", "ok", "EDA's verdict wins over the names not matching here"},
+		{"ethernet-1-6", "mismatch", "EDA's verdict wins over the names matching here"},
+		{"ethernet-1-7", "mismatch", "no verdict: an inter-switch neighbour is compared here"},
+		{"ethernet-1-8", "present", "no verdict: an edge neighbour is not compared"},
+	} {
+		r, ok := findRow(table, want.label)
+		if !ok {
+			t.Fatalf("missing %s row", want.label)
+		}
+		if r.LldpStatus != want.status {
+			t.Errorf("%s: lldpStatus=%q, want %q (%s)", want.label, r.LldpStatus, want.status, want.why)
+		}
+	}
+}

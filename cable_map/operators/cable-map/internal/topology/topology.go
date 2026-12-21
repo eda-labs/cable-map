@@ -68,6 +68,7 @@ type IfStatusMember struct {
 	Interface        string // EDA-normalised name (ethernet-1-a-1-1)
 	NodeInterface    string // node-native name (1/1/c1/1) — the form LLDP neighbours are reported in
 	OperationalState string // status.members[].operationalState ("Up", "Down", "Degraded", ...)
+	LldpState        string // status.members[].lldpOperationalState ("Aligned", "Misaligned", ...); empty before EDA 26.8
 	Neighbors        []IfNeighbor
 }
 
@@ -135,6 +136,21 @@ func portLabel(iface string) string { return iface }
 
 // LLDP reports ethernet-1/32; topolinks/members use ethernet-1-32. Normalise to compare.
 func normIf(s string) string { return strings.ReplaceAll(s, "/", "-") }
+
+// lldpStatusOf maps EDA's lldpOperationalState to the row status; ok is false when EDA reported none.
+func lldpStatusOf(edaState string) (status string, ok bool) {
+	switch edaState {
+	case "Aligned":
+		return "ok", true
+	case "Present": // a neighbour, but no configured far end to check it against
+		return "present", true
+	case "Misaligned":
+		return "mismatch", true
+	case "NotPresent", "N/A":
+		return "none", true
+	}
+	return "", false
+}
 
 var rolePrefixRE = regexp.MustCompile(`^(edge|local-lag|mh-lag|esi-lag|isl-lag|lag)-`)
 
@@ -250,6 +266,7 @@ func BuildTopology(nodes []RawNode, links []RawLink, ifaces []RawIface, breakout
 	nativeOf := map[string]string{}
 	// node|interface -> the physical member's reported operational state.
 	operStateByPort := map[string]string{}
+	lldpStateByPort := map[string]string{}
 
 	for _, f := range ifaces {
 		if f.Description != "" {
@@ -266,11 +283,18 @@ func BuildTopology(nodes []RawNode, links []RawLink, ifaces []RawIface, breakout
 			}
 		}
 		for _, m := range f.StatusMembers {
-			if m.Node != "" && m.Interface != "" && m.NodeInterface != "" {
+			if m.Node == "" || m.Interface == "" {
+				continue
+			}
+			key := m.Node + "|" + normIf(m.Interface)
+			if m.NodeInterface != "" {
 				nativeOf[m.Node+"|"+m.Interface] = m.NodeInterface
 			}
-			if m.Node != "" && m.Interface != "" && m.OperationalState != "" {
-				operStateByPort[m.Node+"|"+normIf(m.Interface)] = m.OperationalState
+			if m.OperationalState != "" {
+				operStateByPort[key] = m.OperationalState
+			}
+			if m.LldpState != "" {
+				lldpStateByPort[key] = m.LldpState
 			}
 			var nbrs []LagMember
 			for _, n := range m.Neighbors {
@@ -278,8 +302,8 @@ func BuildTopology(nodes []RawNode, links []RawLink, ifaces []RawIface, breakout
 					nbrs = append(nbrs, LagMember{Node: n.Node, Port: normIf(n.Interface)})
 				}
 			}
-			if m.Node != "" && m.Interface != "" && len(nbrs) > 0 {
-				lldpByPort[m.Node+"|"+normIf(m.Interface)] = nbrs
+			if len(nbrs) > 0 {
+				lldpByPort[key] = nbrs
 			}
 		}
 		if f.Type == "LAG" {
@@ -370,12 +394,13 @@ func BuildTopology(nodes []RawNode, links []RawLink, ifaces []RawIface, breakout
 		if desc == "" {
 			desc = descOf[iface] // the endpoint's Interface CR (possibly a LAG)
 		}
+		portKey := node + "|" + normIf(port)
 		row := Row{
 			Label:            portLabel(port),
 			Desc:             desc,
 			RemoteNode:       remote.Node,
 			Type:             typ,
-			OperationalState: operStateByPort[node+"|"+normIf(port)],
+			OperationalState: operStateByPort[portKey],
 		}
 		if remote.Interface != "" {
 			row.RemotePort = portLabel(remote.Interface)
@@ -388,33 +413,39 @@ func BuildTopology(nodes []RawNode, links []RawLink, ifaces []RawIface, breakout
 		if typ == "edge" && remote.Node == "" {
 			row.Peer = peerLabel(linkName, known)
 		}
-		observed := lldpByPort[node+"|"+normIf(port)]
+		observed := lldpByPort[portKey]
 		if len(observed) > 0 {
 			peers := make([]string, len(observed))
 			for i, o := range observed {
 				peers[i] = o.Node + " " + o.Port
 			}
 			row.LldpPeer = strings.Join(peers, ", ")
-			if typ == "interSwitch" && remote.Node != "" {
-				// match against the remote port's node-native name (the form LLDP reports), falling
-				// back to the EDA name when the interface state hasn't been seen yet.
-				expRemote := nativeOf[remote.Node+"|"+remote.Interface]
-				if expRemote == "" {
-					expRemote = remote.Interface
+			if typ == "edge" && remote.Node == "" && len(observed) == 1 {
+				// the link names no far end, so the one neighbour seen on the port stands in for it
+				row.RemoteNode, row.RemotePort = observed[0].Node, observed[0].Port
+			}
+		}
+		if status, ok := lldpStatusOf(lldpStateByPort[portKey]); ok {
+			row.LldpStatus = status
+		} else if len(observed) == 0 {
+			row.LldpStatus = "none"
+		} else if typ == "interSwitch" && remote.Node != "" {
+			// EDA reported no verdict: match against the remote port's node-native name (the form
+			// LLDP reports), falling back to the EDA name when the interface state hasn't been seen yet.
+			expRemote := nativeOf[remote.Node+"|"+remote.Interface]
+			if expRemote == "" {
+				expRemote = remote.Interface
+			}
+			expNode, expPort := remote.Node, normIf(expRemote)
+			row.LldpStatus = "mismatch"
+			for _, o := range observed {
+				if o.Node == expNode && o.Port == expPort {
+					row.LldpStatus = "ok"
+					break
 				}
-				expNode, expPort := remote.Node, normIf(expRemote)
-				row.LldpStatus = "mismatch"
-				for _, o := range observed {
-					if o.Node == expNode && o.Port == expPort {
-						row.LldpStatus = "ok"
-						break
-					}
-				}
-			} else {
-				row.LldpStatus = "ok"
 			}
 		} else {
-			row.LldpStatus = "none"
+			row.LldpStatus = "present"
 		}
 		tables[node] = append(tables[node], row)
 	}

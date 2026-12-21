@@ -1,8 +1,9 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
-  CABLE_COLOR, LLDP_COLOR, COMPACT_SWITCH_H, COMPACT_SWITCH_W,
-  breakoutCellBox, breakoutGrid, compactSwitchHandle, panelDims, portHandle, type PortInfo, type SwitchData,
+  CABLE_COLOR, OVERLAY_COLOR, COMPACT_SWITCH_H, COMPACT_SWITCH_W, linkColor, linkDashed, overlayDashed, overlayStatus,
+  breakoutCellBox, breakoutGrid, cageInfo, compactSwitchHandle, occupiedCages, panelDims, portHandle,
+  type CableKind, type OverlayStatus, type PortInfo, type SwitchData,
 } from './graph';
 import type { Breakout } from './domain/topology/contract';
 import type { ConnectorInfo } from './domain/ports/srosPorts';
@@ -45,23 +46,29 @@ function RoleIcon({ icon, size, role, nodeState, synced }: { icon?: string; size
 }
 
 const CELL = 13, CELL_GAP = 3;
-// occupied cells fill with their cable-kind colour, or their LLDP status while the overlay is on
-const fillFor = (info: PortInfo, lldp: boolean) =>
-  info.kind === 'free' ? 'transparent' : lldp ? LLDP_COLOR[info.lldp ?? 'none'] : CABLE_COLOR[info.kind];
+// Cabled cells fill with their cable-kind colour, or their status while the overlay is on. A
+// dashed status is hollow: a dashed outline with no fill.
+function cellPaint(info: PortInfo, lldp: boolean) {
+  if (info.kind === 'free') {
+    return { hollow: false, line: 'var(--cell-free-line)', background: 'var(--cell-free-bg)', color: 'var(--muted)' };
+  }
+  const line = linkColor(info.kind, lldp, info.lldp, info.state);
+  const hollow = linkDashed(lldp, info.lldp, info.state);
+  return { hollow, line, background: hollow ? 'var(--cell-free-bg)' : line, color: hollow ? line : 'var(--bg)' };
+}
+const cellOutline = ({ hollow, line }: ReturnType<typeof cellPaint>) => `1px ${hollow ? 'dashed' : 'solid'} ${line}`;
+const DASH = 2;
+const dashedLine = (color: string, direction: 'to bottom' | 'to right') =>
+  `repeating-linear-gradient(${direction}, ${color} 0 ${DASH}px, transparent ${DASH}px ${DASH * 2}px)`;
+const cabledTitle = (name: string, info: PortInfo) =>
+  `${name}${info.physicalAlias ? ` (${info.physicalAlias})` : ''} → ${info.remote} ${detailedPortLabel(info.remotePort)}`
+  + (info.state && info.state !== 'unknown' ? ` · ${info.state}` : '');
 const showsEdgeStub = (info: PortInfo, enabled: boolean) => enabled && info.kind !== 'free' && info.kind !== 'isl';
 
 function cssColor(css: string): string {
   const variable = /var\((--[^)]+)\)/.exec(css);
   if (!variable) return css;
   return getComputedStyle(document.documentElement).getPropertyValue(variable[1]).trim() || '#888888';
-}
-
-function occupiedCages(ports: PortInfo[]): PortInfo[] {
-  const byCage = new Map<string, PortInfo>();
-  for (const port of ports) {
-    if (!byCage.has(port.port)) byCage.set(port.port, port);
-  }
-  return [...byCage.values()];
 }
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -71,7 +78,8 @@ type Box = { left: number; top: number; width: number; height: number };
 function PortCell({ info, hot, dim, lldp, showEdgeStub, box, label, title, visualHidden = false, channel = false, onSelectNode, renderHandles }:
   { info: PortInfo; hot: boolean; dim: boolean; lldp: boolean; showEdgeStub: boolean; box?: Box; label?: ReactNode; title?: string; visualHidden?: boolean; channel?: boolean; onSelectNode?: (expand?: boolean) => void; renderHandles?: boolean }) {
   const free = info.kind === 'free';
-  const fill = fillFor(info, lldp);
+  const paint = cellPaint(info, lldp);
+  const { line, hollow } = paint;
   const side = info.side === 'top' ? Position.Top : Position.Bottom;
   const id = portHandle(info.port, info.channel);
   const stubVisible = showsEdgeStub(info, showEdgeStub) && !hot;
@@ -94,7 +102,7 @@ function PortCell({ info, hot, dim, lldp, showEdgeStub, box, label, title, visua
       onDoubleClick={free ? undefined : (e) => { e.stopPropagation(); onSelectNode?.(true); }}
       title={title ?? (free
         ? `port ${info.port} · free`
-        : `${info.interfaceLabel ?? info.port}${info.physicalAlias ? ` (${info.physicalAlias})` : ''} → ${info.remote} ${detailedPortLabel(info.remotePort)}`)}
+        : cabledTitle(info.interfaceLabel ?? info.port, info))}
       style={{
         ...(box ? { position: 'absolute', left: box.left, top: box.top, width: box.width, height: box.height }
           : { position: 'relative', width: CELL, height: CELL }),
@@ -105,10 +113,10 @@ function PortCell({ info, hot, dim, lldp, showEdgeStub, box, label, title, visua
         fontFamily: '"NokiaPureText", sans-serif',   // match the SVG silkscreen labels
         fontSize, lineHeight: 1, fontWeight: 700,
         overflow: channel ? 'hidden' : 'visible',
-        color: free ? 'var(--muted)' : 'var(--bg)',
-        background: free ? 'var(--cell-free-bg)' : fill,
+        color: paint.color,
+        background: paint.background,
         // occupied ports ring in their own cable colour; the traced port rings white
-        outline: channel ? 'none' : hot ? '1.5px solid white' : free ? '1px solid var(--cell-free-line)' : `1px solid ${fill}`,
+        outline: channel && !hollow ? 'none' : hot ? '1.5px solid white' : cellOutline(paint),
         outlineOffset: -1,
         cursor: free ? 'default' : 'pointer',
         opacity: visualHidden ? 0 : dim ? (free ? 0.18 : 0.24) : 1,
@@ -127,10 +135,10 @@ function PortCell({ info, hot, dim, lldp, showEdgeStub, box, label, title, visua
             width: hot ? 2 : 1.25,
             height: hot ? 52 : 44,   // past the node's bottom edge, but short enough to not stack with the row below
             transform: 'translateX(-50%)',
-            background: fill,
+            background: hollow ? dashedLine(line, 'to bottom') : line,
             borderRadius: 999,
             opacity: dim ? 0.2 : hot ? 1 : 0.72,
-            boxShadow: hot ? `0 0 0 1px ${fill}66` : undefined,
+            boxShadow: hot ? `0 0 0 1px ${line}66` : undefined,
             pointerEvents: 'none',
           }}
         />
@@ -178,12 +186,7 @@ function BreakoutCage({ cage, displayLabel, infos, bo, connector, hot, selected,
   const digits = Math.max(1, displayLabel.length);
   const fontSize = box ? Math.max(4, Math.min(13, H * 0.9, W / (digits * 0.62))) : 7;
   const expanded = hovered || anyHot || selected;
-  const primary = infos[0] ?? freeCell(cage);
-  const collapsed = infos.length
-    ? { ...primary, channel: undefined, remote: `${infos.length}/${n} channels`, remotePort: '' }
-    : freeCell(cage);
-  const collapsedFill = fillFor(collapsed, lldp);
-  const collapsedFree = collapsed.kind === 'free';
+  const collapsedPaint = cellPaint(infos.length ? cageInfo(infos) : freeCell(cage), lldp);
   return (
     <div
       data-connector={connector?.label}
@@ -197,7 +200,7 @@ function BreakoutCage({ cage, displayLabel, infos, bo, connector, hot, selected,
       <div style={{
         position: 'absolute', inset: 0, borderRadius: 3, overflow: 'hidden',
         ...(expanded && {
-          outline: `1.5px solid ${anyHot ? 'white' : collapsedFree ? 'var(--cell-free-line)' : collapsedFill}`,
+          outline: `1.5px solid ${anyHot ? 'white' : collapsedPaint.line}`,
           outlineOffset: -1,
         }),
       }}>
@@ -216,7 +219,7 @@ function BreakoutCage({ cage, displayLabel, infos, bo, connector, hot, selected,
               renderHandles={renderHandles}
               visualHidden={!expanded}
               title={occ
-                ? `${info.interfaceLabel ?? `${connector?.label ?? cage}/${ch}`}${info.physicalAlias ? ` (${info.physicalAlias})` : ''} → ${info.remote} ${detailedPortLabel(info.remotePort)}`
+                ? cabledTitle(info.interfaceLabel ?? `${connector?.label ?? cage}/${ch}`, info)
                 : `${connector?.label ?? displayLabel}/${ch} · free${bo.speed ? ` · ${bo.speed}` : ''}`} />
           );
         })}
@@ -243,13 +246,13 @@ function BreakoutCage({ cage, displayLabel, infos, bo, connector, hot, selected,
             alignItems: 'center',
             justifyContent: 'center',
             borderRadius: 2,
-            background: collapsedFree ? 'var(--cell-free-bg)' : collapsedFill,
-            outline: collapsedFree ? '1px solid var(--cell-free-line)' : `1px solid ${collapsedFill}`,
+            background: collapsedPaint.background,
+            outline: cellOutline(collapsedPaint),
             outlineOffset: -1,
             fontSize,
             lineHeight: 1,
             fontWeight: 700,
-            color: collapsedFree ? 'var(--muted)' : 'var(--bg)',
+            color: collapsedPaint.color,
             opacity: expanded ? 0 : dim ? 0.24 : 1,
             pointerEvents: expanded ? 'none' : 'auto',
             cursor: 'pointer',
@@ -293,15 +296,16 @@ function CompactSwitchNode({ id, data, selected }: NodeProps) {
   const counts = useMemo(() => {
     const out = new Map<string, number>();
     for (const p of occupiedCages(d.ports)) {
-      const key = lldp ? p.lldp ?? 'none' : p.kind;
+      const key = lldp ? overlayStatus(p.lldp, p.state) : p.kind;
       out.set(key, (out.get(key) ?? 0) + 1);
     }
     return [...out.entries()];
   }, [d.ports, lldp]);
   const used = useMemo(() => occupiedCages(d.ports).length, [d.ports]);
   const colorOf = (key: string) => {
-    if (lldp && (key === 'ok' || key === 'mismatch' || key === 'none')) return LLDP_COLOR[key];
-    return key in CABLE_COLOR ? CABLE_COLOR[key as keyof typeof CABLE_COLOR] : CABLE_COLOR.edge;
+    if (!lldp) return CABLE_COLOR[key as CableKind] ?? CABLE_COLOR.edge;
+    const color = OVERLAY_COLOR[key as OverlayStatus];
+    return overlayDashed(key as OverlayStatus) ? dashedLine(color, 'to right') : color;
   };
   const handleStyle = {
     opacity: 0,
@@ -364,11 +368,7 @@ function CompactSwitchNode({ id, data, selected }: NodeProps) {
 
 function SummaryPanelCanvas({ data, lldp, width, height, showLabels }: { data: SwitchData; lldp: boolean; width: number; height: number; showLabels: boolean }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
-  const byPort = useMemo(() => {
-    const m = new Map<string, PortInfo[]>();
-    for (const p of data.ports) (m.get(p.port) ?? m.set(p.port, []).get(p.port)!).push(p);
-    return m;
-  }, [data.ports]);
+  const cages = useMemo(() => new Map(occupiedCages(data.ports).map((c) => [c.port, c])), [data.ports]);
   const layoutKey = useMemo(
     () => data.layout?.map((p) => `${p.p}:${p.x}:${p.y}:${p.w}:${p.h}`).join('|') ?? '',
     [data.layout],
@@ -394,27 +394,22 @@ function SummaryPanelCanvas({ data, lldp, width, height, showLabels }: { data: S
       colors.set(css, resolved);
       return resolved;
     };
-    const freeBg = resolveColor('var(--cell-free-bg)');
-    const freeLine = resolveColor('var(--cell-free-line)');
-    const freeText = resolveColor('var(--muted)');
-    const occupiedText = resolveColor('var(--bg)');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const drawCell = (port: string, x: number, y: number, w: number, h: number) => {
-      const infos = byPort.get(port) ?? [];
-      const info = infos[0];
+      const paint = cellPaint(cages.get(port) ?? freeCell(port), lldp);
       const connector = data.connectors?.[port];
-      const fill = info ? resolveColor(fillFor(info, lldp)) : freeBg;
-      ctx.fillStyle = fill;
+      ctx.fillStyle = resolveColor(paint.background);
       ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = info ? fill : freeLine;
+      ctx.strokeStyle = resolveColor(paint.line);
       ctx.lineWidth = 1;
+      ctx.setLineDash(paint.hollow ? [DASH, DASH] : []);
       ctx.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
       if (!showLabels || w < 5 || h < 5) return;
       const label = data.portLabels?.[port] ?? connector?.label ?? String(port).split('-').at(-1)!;
       const fontSize = Math.max(4, Math.min(9, h * 0.72, w / (Math.max(1, label.length) * 0.62)));
       ctx.font = `700 ${fontSize}px sans-serif`;
-      ctx.fillStyle = info ? occupiedText : freeText;
+      ctx.fillStyle = resolveColor(paint.color);
       ctx.fillText(label, x + w / 2, y + h / 2 + 0.2, Math.max(1, w - 1));
     };
 
@@ -433,7 +428,7 @@ function SummaryPanelCanvas({ data, lldp, width, height, showLabels }: { data: S
       const col = Math.floor(i / rows);
       drawCell(String(i + 1), col * (CELL + CELL_GAP), row * (CELL + CELL_GAP), CELL, CELL);
     }
-  }, [byPort, data.breakouts, data.connectors, data.layout, data.portCount, data.portLabels, data.rows, height, layoutKey, lldp, showLabels, width]);
+  }, [cages, data.breakouts, data.connectors, data.layout, data.portCount, data.portLabels, data.rows, height, layoutKey, lldp, showLabels, width]);
 
   return <canvas ref={ref} aria-hidden style={{ display: 'block', pointerEvents: 'none' }} />;
 }
