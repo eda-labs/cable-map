@@ -14,7 +14,7 @@ import { edgeFarEnd } from './edge-remote';
 import { cageKey, detailedPortLabel } from './domain/ports/interfaceNames';
 import { slottedOf } from './domain/ports/frontPanelMeta';
 import type { Node, Row } from './domain/topology/contract';
-import { LINK_STATE_COLOR, linkStateOf } from './domain/topology/linkState';
+import { LINK_STATE_COLOR, LLDP_TEXT_COLOR, linkStateOf } from './domain/topology/linkState';
 import { stencilFor, componentsOf } from './stencil';
 
 type Props = {
@@ -129,9 +129,9 @@ export default function NodeView({ node, rows, showHeader = true, interactive = 
                   </TableCell>
                   <TableCell>
                     {r.lldpStatus === 'mismatch'
-                      ? <Box component="span" sx={{ color: 'error.main', fontWeight: 600 }}>⚠ {r.lldpPeer}</Box>
+                      ? <Box component="span" sx={{ color: LLDP_TEXT_COLOR.mismatch, fontWeight: 600 }}>⚠ {r.lldpPeer}</Box>
                       : r.lldpPeer
-                        ? <Box component="span" sx={{ color: r.lldpStatus === 'present' ? 'warning.main' : 'success.main' }}>{r.lldpPeer}</Box>
+                        ? <Box component="span" sx={{ color: LLDP_TEXT_COLOR[r.lldpStatus] }}>{r.lldpPeer}</Box>
                         : blank}
                   </TableCell>
                 </TableRow>

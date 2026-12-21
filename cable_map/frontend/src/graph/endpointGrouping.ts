@@ -2,7 +2,7 @@ import type { Edge as RFEdge } from '@xyflow/react';
 import { breakoutChannel, edaPhysicalAlias, shortPortLabel } from '../domain/ports/interfaceNames';
 import type { LagInfo, LldpStatus, Row } from '../domain/topology/contract';
 import { groupState, linkStateOf, worseState, type LinkState } from '../domain/topology/linkState';
-import { worseLldp } from './constants';
+import { cableLldp, worseLldp } from './constants';
 import { compactSwitchHandle, portHandle } from './geometry';
 import type { CableEdgeData, CableKind, EndpointData, GraphEndpoint, PortInfo } from './types';
 
@@ -29,8 +29,7 @@ type IslBundle = {
   child: string;
   parent: string;
   side: 'top' | 'bottom';
-  lldp: LldpStatus;
-  cables: Map<string, { state: LinkState; childPort: string; parentPort: string; childChannel?: number; parentChannel?: number; childLabel: string; parentLabel: string }>;
+  cables: Map<string, { state: LinkState; lldp: LldpStatus; childPort: string; parentPort: string; childChannel?: number; parentChannel?: number; childLabel: string; parentLabel: string }>;
 };
 
 export type EndpointGroups = Map<string, EndpointAccum>;
@@ -139,12 +138,14 @@ export function addIslBundleMember({
     child: a,
     parent: b,
     side,
-    lldp: 'ok',
     cables: new Map(),
   }).get(bid)!;
-  bundle.lldp = worseLldp(bundle.lldp, row.lldpStatus ?? 'none');
+  const farRow = bundle.cables.get(cableId); // set when the cable's other end was added first
+  const lldp = row.lldpStatus ?? 'none';
+  const state = linkStateOf(row.operationalState);
   bundle.cables.set(cableId, {
-    state: worseState(bundle.cables.get(cableId)?.state ?? 'up', linkStateOf(row.operationalState)),
+    state: farRow ? worseState(farRow.state, state) : state,
+    lldp: farRow ? cableLldp(farRow.lldp, lldp) : lldp,
     childPort: aPort,
     parentPort: bPort,
     childChannel: aChannel,
@@ -183,7 +184,7 @@ export function realizeIslBundles({
         a: cables.map((c) => c.childLabel).join(', '),
         b: cables.map((c) => c.parentLabel).join(', '),
         count: cables.length,
-        lldp: b.lldp,
+        lldp: cables.map((c) => c.lldp).reduce(worseLldp),
         state: groupState(cables.map((c) => c.state)),
         fast,
       } satisfies CableEdgeData,

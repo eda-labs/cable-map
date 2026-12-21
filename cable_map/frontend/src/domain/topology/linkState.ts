@@ -1,9 +1,14 @@
+import type { LldpStatus } from './contract';
+
 // EDA's operational state, with anything else it reports ("N/A", nothing) folded to unknown.
 export type LinkState = 'up' | 'degraded' | 'down' | 'unknown';
 
 // MUI palette paths, for state written as text
 export const LINK_STATE_COLOR: Record<LinkState, string> = {
   up: 'success.main', degraded: 'warning.main', down: 'error.main', unknown: 'text.secondary',
+};
+export const LLDP_TEXT_COLOR: Record<LldpStatus, string> = {
+  ok: 'success.main', present: 'warning.main', mismatch: 'error.main', none: 'text.secondary',
 };
 
 export function linkStateOf(operationalState?: string): LinkState {

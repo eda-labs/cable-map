@@ -4,7 +4,7 @@ import { groupState, linkStateOf } from '../domain/topology/linkState';
 import { buildGraph } from './build';
 import { cageInfo, occupiedCages } from './cages';
 import { CABLE_COLOR, OVERLAY_COLOR, cableLldp, linkColor, linkDashed, overlayStatus, worseLldp } from './constants';
-import type { EndpointData, PortInfo, SwitchData } from './types';
+import type { CableEdgeData, EndpointData, PortInfo, SwitchData } from './types';
 
 const row = (label: string, operationalState: string | undefined, rest: Partial<Row>): Row =>
   ({ label, desc: '', remoteNode: '', remotePort: '', type: 'edge', lldpStatus: 'ok', operationalState, ...rest });
@@ -78,6 +78,19 @@ describe('link state on the canvas graph', () => {
     expect(groupState(['up', 'up'])).toBe('up');
     expect(cableState((id) => id === 'stub|leaf1|10')).toBe('up');
     expect(cableState((id) => id === 'stub|leaf1|11')).toBe('down');
+  });
+
+  it('gives a bundled cable the same LLDP result as a single one when only one end reports it', () => {
+    const cableLldpOf = (lag?: string) => {
+      const [leaf, spine] = topology.nodes;
+      const end = (node: string, lldpStatus: Row['lldpStatus']) => ({ ...isl('ethernet-1-3', 'Up', node, 'ethernet-1-3', lag), lldpStatus });
+      const oneSided: Topology = {
+        ...topology,
+        nodes: [{ ...leaf, table: [end('spine1', 'ok')] }, { ...spine, table: [end('leaf1', 'none')] }],
+      };
+      return (buildGraph(oneSided, { compact: false, tiered: false }).edges[0].data as CableEdgeData).lldp;
+    };
+    expect([cableLldpOf(), cableLldpOf('lag-isl')]).toEqual(['ok', 'ok']);
   });
 
   it('gives a breakout cage the state and LLDP result of all its channels', () => {

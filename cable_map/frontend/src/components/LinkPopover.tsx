@@ -7,7 +7,7 @@ import Popper, { type PopperProps } from '@mui/material/Popper';
 import Typography from '@mui/material/Typography';
 import { CABLE_LABEL, OVERLAY_LABEL, linkDetails, type LinkEnd } from '../graph';
 import type { LldpStatus } from '../domain/topology/contract';
-import { LINK_STATE_COLOR, type LinkState } from '../domain/topology/linkState';
+import { LINK_STATE_COLOR, LLDP_TEXT_COLOR, type LinkState } from '../domain/topology/linkState';
 import { linkHover, useLinkHoverId } from '../stores/linkHover';
 
 type PopperInstance = NonNullable<PopperProps['popperRef']> extends Ref<infer Instance> ? Instance : never;
@@ -21,25 +21,20 @@ const POINTER_ANCHOR = {
 };
 
 const COLUMNS = ['Node', 'Port', 'Port state', 'LLDP'];
-const LLDP_TEXT: Record<LldpStatus, [text: string, color: string]> = {
-  ok: [OVERLAY_LABEL.ok, 'success.main'],
-  present: [OVERLAY_LABEL.present, 'warning.main'],
-  mismatch: [OVERLAY_LABEL.mismatch, 'error.main'],
-  none: ['No LLDP neighbor', 'text.secondary'],
-};
+const LLDP_TEXT: Record<LldpStatus, string> = { ...OVERLAY_LABEL, none: 'No LLDP neighbor' };
 
 function State({ state }: { state: LinkState }) {
   return <Box component="span" sx={{ color: LINK_STATE_COLOR[state], fontWeight: 600 }}>{state[0].toUpperCase() + state.slice(1)}</Box>;
 }
 
 function End({ end }: { end: LinkEnd }) {
-  const [lldpText, lldpColor] = LLDP_TEXT[end.lldp ?? 'none'];
+  const lldp = end.lldp ?? 'none';
   return (
     <>
       <Box component="span" sx={{ fontWeight: 700 }}>{end.node}</Box>
       <span>{end.port}</span>
       {end.state ? <State state={end.state} /> : <span />}
-      {end.state ? <Box component="span" sx={{ color: lldpColor }}>{lldpText}</Box> : <span />}
+      {end.state ? <Box component="span" sx={{ color: LLDP_TEXT_COLOR[lldp] }}>{LLDP_TEXT[lldp]}</Box> : <span />}
       {end.desc && <Box component="span" sx={{ gridColumn: '1 / -1', color: 'text.secondary', mt: -0.25 }}>{end.desc}</Box>}
     </>
   );
