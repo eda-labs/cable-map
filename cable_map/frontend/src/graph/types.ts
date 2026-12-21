@@ -1,9 +1,16 @@
 import type { Node as RFNode, Edge as RFEdge } from '@xyflow/react';
 import type { Breakout, LldpStatus } from '../domain/topology/contract';
+import type { LinkState } from '../domain/topology/linkState';
 import type { ConnectorInfo } from '../domain/ports/srosPorts';
 import type { Adjacency } from './adjacency';
 
 export type CableKind = 'isl' | 'edge' | 'lag' | 'mlag';
+
+// `a`/`b` are the end labels, `count` the members of a bundle
+export type CableEdgeData = {
+  kind: CableKind; a: string; b: string; count?: number;
+  lldp?: LldpStatus; state?: LinkState; forceOn?: boolean; fast?: boolean;
+};
 
 export type PortPos = { p: string; x: number; y: number; w: number; h: number };
 
@@ -19,6 +26,7 @@ export type PortInfo = {
   desc: string;
   cableId: string;      // edge id this port terminates, for hover-to-trace
   lldp?: LldpStatus;    // LLDP cross-check vs the configured remote
+  state?: LinkState;
 };
 
 export type SwitchDetailLevel = 'full' | 'labeled' | 'summary';
@@ -51,6 +59,7 @@ export type EndpointData = {
   lacp?: boolean;         // LACP vs static (LAGs only)
   mode?: string;          // multihoming mode, e.g. AllActive (ESI only)
   lldp?: LldpStatus;      // worst LLDP status across the bond's member ports
+  state?: LinkState;      // operational state of the bond as a whole (see groupState)
   renderHandles?: boolean;
 };
 

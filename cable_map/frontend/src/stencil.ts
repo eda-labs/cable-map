@@ -3,7 +3,7 @@
 // panel is determined by the fitted line/MDA card, so we bridge those to one of the pre-generated
 // stencil names in generated front-panel metadata. The stencils/meta are the source of truth — this only maps
 // onto them, it doesn't generate them.
-import { hasFrontPanelMeta } from './domain/ports/frontPanelMeta';
+import { frontPanelPlatforms, hasFrontPanelMeta } from './domain/ports/frontPanelMeta';
 
 type Component = { kind?: string; type?: string; slot?: string };
 
@@ -29,6 +29,16 @@ const SINGLE_MDA_CHASSIS = new Set(['7750 SR-1se']);
 // and an unresolved one must not fall back to one.
 const MODULAR_CHASSIS = new Set(['7750 SR-1', '7750 SR-1s', '7750 SR-2s', '7750 SR-2se']);
 
+// Chassis with no stencil of their own that share another model's cage set (see docs/stencils.md).
+const FACEPLATE_ALIAS: Record<string, string> = {
+  '7220 IXR-H5-64O-512': '7220 IXR-H5-64O',
+  '7220 IXR-H4-32': '7220 IXR-H4-32D',
+  '7220 IXR-H5-64': '7220 IXR-H5-64D',
+  '7250 IXR-X3': '7250 IXR-X3b',
+};
+// Some EDA platform names differ from the stencil's only in case ("7730 SXR-1d-32D" vs "7730 SXR-1D-32D").
+const STENCIL_BY_LOWER = new Map(frontPanelPlatforms().map((name) => [name.toLowerCase(), name]));
+
 // '/' and '+' are mangled in stencil filenames/URLs (slash = path sep, '+' decodes to space in the
 // static-server path), so the composites are written with them flattened to '-'; match that here.
 const sanitise = (t: string) => t.replace(/[/+]/g, '-');
@@ -53,7 +63,8 @@ const mdaTypes = (components?: Component[]): string[] =>
     .map((c) => sanitise(c.type!));
 
 // The stencil name to render for a node: a card-derived variant for modular chassis when that stencil
-// exists, else its platform if that already names a stencil, else the platform unchanged (schematic).
+// exists, else the stencil its platform names (directly, by alias, or ignoring case), else the platform
+// unchanged (schematic).
 export function stencilFor(platform: string, components?: Component[]): string {
   // 7750 SR-1 integrated variants are fixed faceplates. Some EDA inventories can still include
   // MDA-ish component rows; the line card wins because there is only one real front panel.
@@ -129,7 +140,8 @@ export function stencilFor(platform: string, components?: Component[]): string {
   // Component-driven only: no card-derived composite matched, so don't fall back to a base panel.
   if (MODULAR_CHASSIS.has(platform)) return platform;
   if (hasFrontPanelMeta(platform)) return platform;
-  return platform;
+  const name = FACEPLATE_ALIAS[platform] ?? platform;
+  return STENCIL_BY_LOWER.get(name.toLowerCase()) ?? name;
 }
 
 // Pull the component list off an embedded TopoNode CR (raw.spec.component) for stencilFor.

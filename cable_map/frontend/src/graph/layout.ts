@@ -7,7 +7,7 @@ import {
   EP_COLS, EP_H, EP_HGAP, EP_TOP_GAP, EP_VGAP, EP_W, LEAF_Y, SPINE_Y, tierOf,
 } from './constants';
 import {
-  COMPACT_SWITCH_H, COMPACT_SWITCH_W, STRIP_PAD, panelDims, switchHOf, switchW,
+  COMPACT_SWITCH_H, COMPACT_SWITCH_W, STRIP_PAD, panelDims, switchHOf, switchPortCenter, switchW,
 } from './geometry';
 import type { GraphEndpoint, PortInfo, SwitchData } from './types';
 
@@ -20,6 +20,9 @@ type LayoutGraphArgs = {
   portModels: Map<string, SrosPortModel>;
   stencilOf: (name: string) => string;
 };
+
+// least distance between an elbow cable's horizontal run and the switch above it
+const ELBOW_CLEARANCE = 5;
 
 function naturalName(left: string, right: string): number {
   return left.localeCompare(right, undefined, { numeric: true });
@@ -67,6 +70,37 @@ export function layoutGraph({ topo, compact, tiered, endpoints, switchPorts, por
       : layoutOf(p) ? panelDims(rowsOf(p), aspectOf(p)).w + STRIP_PAD * 2 : switchW(portCountOf(p), rowsOf(p));
   };
   const swH = (name: string) => compact ? COMPACT_SWITCH_H : switchHOf(stencilOf(name));
+  const switchData = new Map(topo.nodes.map((n): [string, SwitchData] => {
+    const ports = switchPorts.get(n.name) ?? [];
+    const portModel = portModels.get(n.name);
+    const nodeState = nodeStateOf(n);
+    const stencil = stencilOf(n.name);
+    return [n.name, {
+      name: n.name, role: n.role, platform: n.platform,
+      nodeState,
+      synced: nodeState?.trim().toLowerCase() === 'synced',
+      portCount: portCountOf(stencil), rows: rowsOf(stencil),
+      ports, layout: compact ? undefined : layoutOf(stencil),
+      aspect: aspectOf(stencil),
+      breakouts: compact ? undefined : mergeBreakouts(
+        n.breakouts,
+        portModel?.breakouts ?? {},
+        breakoutsWithInferredChannels(n.breakouts, ports),
+      ),
+      connectors: compact ? undefined : portModel?.connectors,
+      portLabels: compact ? undefined : portLabelsOf(stencil),
+      compact,
+    }];
+  }));
+  // Gap between a leaf and its server chips. An elbow cable runs halfway between port and chip, so
+  // the gap must exceed the height of the leaf's highest server port for the run to clear the leaf.
+  const chipGaps = new Map(leaves.map((leaf) => {
+    const data = switchData.get(leaf.name)!;
+    const heights = data.ports.filter((p) => p.kind !== 'isl')
+      .map((p) => swH(leaf.name) - (switchPortCenter(data, p.port, p.channel)?.y ?? swH(leaf.name)));
+    return [leaf.name, Math.max(EP_TOP_GAP, ...heights.map((h) => h + 2 * ELBOW_CLEARANCE))];
+  }));
+  const chipGap = (name: string) => chipGaps.get(name) ?? EP_TOP_GAP;
   const pos = new Map<string, { x: number; y: number }>();
   const leafCenter = new Map<string, number>();
 
@@ -122,7 +156,8 @@ export function layoutGraph({ topo, compact, tiered, endpoints, switchPorts, por
       const maxLeafW = Math.max(1, ...pod.leaves.map((n) => swW(n.name)));
       const maxLeafH = Math.max(1, ...pod.leaves.map((n) => swH(n.name)));
       const cols = Math.max(1, Math.min(LEAF_COLS, pod.leaves.length || 1));
-      const leafRowGap = maxLeafH + EP_TOP_GAP + 2 * (EP_H + EP_VGAP) + 72;
+      const maxChipGap = Math.max(EP_TOP_GAP, ...pod.leaves.map((n) => chipGap(n.name)));
+      const leafRowGap = maxLeafH + maxChipGap + 2 * (EP_H + EP_VGAP) + 72;
       const leafGridW = cols * maxLeafW + (cols - 1) * GAP_X;
       const spineGridW = pod.spines.reduce((sum, n) => sum + swW(n.name), 0) + Math.max(0, pod.spines.length - 1) * SPINE_GAP;
       const podW = Math.max(leafGridW, spineGridW, switchW(32, 2));
@@ -191,40 +226,20 @@ export function layoutGraph({ topo, compact, tiered, endpoints, switchPorts, por
     }
   }
 
-  const rfNodes: RFNode[] = topo.nodes.map((n) => {
-    const nodePorts = switchPorts.get(n.name) ?? [];
-    const portModel = portModels.get(n.name);
-    const nodeState = nodeStateOf(n);
-    return {
-      id: n.name, type: 'switch', position: pos.get(n.name) ?? { x: 0, y: 0 },
-      width: swW(n.name),
-      height: swH(n.name),
-      initialWidth: swW(n.name),
-      initialHeight: swH(n.name),
-      data: {
-        name: n.name, role: n.role, platform: n.platform,
-        nodeState,
-        synced: nodeState?.trim().toLowerCase() === 'synced',
-        portCount: portCountOf(stencilOf(n.name)), rows: rowsOf(stencilOf(n.name)),
-        ports: nodePorts, layout: compact ? undefined : layoutOf(stencilOf(n.name)),
-        aspect: aspectOf(stencilOf(n.name)),
-        breakouts: compact ? undefined : mergeBreakouts(
-          n.breakouts,
-          portModel?.breakouts ?? {},
-          breakoutsWithInferredChannels(n.breakouts, nodePorts),
-        ),
-        connectors: compact ? undefined : portModel?.connectors,
-        portLabels: compact ? undefined : portLabelsOf(stencilOf(n.name)),
-        compact,
-      } satisfies SwitchData,
-      draggable: !compact,
-    };
-  });
+  const rfNodes: RFNode[] = topo.nodes.map((n) => ({
+    id: n.name, type: 'switch', position: pos.get(n.name) ?? { x: 0, y: 0 },
+    width: swW(n.name),
+    height: swH(n.name),
+    initialWidth: swW(n.name),
+    initialHeight: swH(n.name),
+    data: switchData.get(n.name)!,
+    draggable: !compact,
+  }));
 
   // single-homed chips fan out below their one leaf in an EP_COLS-wide grid; multihomed
   // (ESI) chips are clustered per leaf set and wrap inside that leaf span.
   const byLeaf = new Map(leaves.map((l) => [l.name, l]));
-  const leafTopOf = (id: string) => (pos.get(id)?.y ?? LEAF_Y) + swH(id) + EP_TOP_GAP;
+  const leafTopOf = (id: string) => (pos.get(id)?.y ?? LEAF_Y) + swH(id) + chipGap(id);
   const single = endpoints.filter((e) => e.data.kind !== 'mlag');
   const multi = endpoints.filter((e) => e.data.kind === 'mlag');
 

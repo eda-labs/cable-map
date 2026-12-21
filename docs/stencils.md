@@ -238,6 +238,20 @@ pnpm -C cable_map/frontend gen:frontpanel-labels
 - `SINGLE_MDA_CHASSIS = { '7750 SR-1se' }` → `"<platform> <mda>"`.
 - `7750 SR-1` also falls back to integrated line-card variants (`SR1_LINECARD_STENCIL`).
 - Otherwise the platform name is used as-is if it names a stencil.
+- `FACEPLATE_ALIAS` maps a chassis name with no stencil of its own onto the model whose physical
+  faceplate it shares:
+  - `7220 IXR-H5-64O-512` → `7220 IXR-H5-64O` — same 66 cages, more logical ports.
+  - `7220 IXR-H4-32` → `7220 IXR-H4-32D` and `7220 IXR-H5-64` → `7220 IXR-H5-64D` — the SR Linux
+    24.10 names of the chassis that 25.3 renamed with the `D` suffix.
+  - `7250 IXR-X3` → `7250 IXR-X3b` — both are 36× QSFP-DD; the stencil's silkscreen reads `X3b`.
+
+  Add a name here only when the cage set is the same. Look-alikes with a different layout stay
+  unmapped: `7730 SXR-1-32D` (QSFP-DD at 29–32, not 17–20 as on the `1d-32D`), `7250 IXR-X1`
+  (4 + 32 ports, not the `X1b`'s 12 + 24).
+- A platform that still names no stencil is matched against the stencil names **case-insensitively**.
+  EDA validates platform names case-sensitively against the schema profile, and four of them differ
+  from our filenames only in case: `7250 IXR-X1B`, `7250 IXR-X3B`, `7730 SXR-1d-32D`, `7730 SXR-1x-44S`
+  (stencils `…X1b`, `…X3b`, `…1D-32D`, `…1X-44S`).
 - **`sanitise` flattens `/` and `+` to `-`** — see §8. The MDA `type` strings EDA reports
   must sanitise to the same token the composite filenames use.
 

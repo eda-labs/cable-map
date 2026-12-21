@@ -5,10 +5,11 @@ import { breakoutChannel, cageKey, edaPhysicalAlias, shortPortLabel } from '../d
 import { srosPortModel } from '../domain/ports/srosPorts';
 import type { LagInfo, Topology } from '../domain/topology/contract';
 import { nodeLabelPairs } from '../domain/topology/labels';
+import { linkStateOf, worseState } from '../domain/topology/linkState';
 import { stencilFor, componentsOf } from '../stencil';
 import { slottedOf } from '../domain/ports/frontPanelMeta';
 import { emptyAdjacency, linkAdjacency } from './adjacency';
-import { LARGE_TOPOLOGY_NODE_THRESHOLD, LARGE_TOPOLOGY_ROW_THRESHOLD, tierOf } from './constants';
+import { LARGE_TOPOLOGY_NODE_THRESHOLD, LARGE_TOPOLOGY_ROW_THRESHOLD, cableLldp, tierOf } from './constants';
 import {
   addCompactEndpointPort, addEndpointMember, addIslBundleMember, canonicalIslCableId,
   realizeEndpointGroups, realizeIslBundles, type EndpointGroups, type IslBundles,
@@ -18,7 +19,7 @@ import {
 } from './geometry';
 import { layoutGraph } from './layout';
 import {
-  type BuildGraphOptions, type BuiltGraph, type PortInfo,
+  type BuildGraphOptions, type BuiltGraph, type CableEdgeData, type PortInfo,
 } from './types';
 
 export function isLargeTopology(topo: Topology): boolean {
@@ -51,7 +52,8 @@ export function buildGraph(topo: Topology, options: BuildGraphOptions = {}): Bui
   };
 
   const rfEdges: RFEdge[] = [];
-  const islSeen = new Set<string>();
+  // cable id -> edge data, so the mirrored far-end row folds into the cable the first row drew
+  const islCables = new Map<string, CableEdgeData>();
   const switchPorts = new Map<string, PortInfo[]>();
   const portsOf = (node: string) => switchPorts.get(node) ?? switchPorts.set(node, []).get(node)!;
   const haystacks = new Map<string, string[]>();
@@ -87,37 +89,45 @@ export function buildGraph(topo: Topology, options: BuildGraphOptions = {}): Bui
         const remoteChannel = breakoutChannel(r.remotePort) ?? undefined;
         // canonical per-cable id, stable across the mirrored far-side row
         const cableId = canonicalIslCableId(sw.name, r);
+        const state = linkStateOf(r.operationalState);
 
-        if (lagOf(r.lag)?.isl) {
-          const bid = addIslBundleMember({ bundles: islBundles, node: sw.name, row: r, side, localPort: p, remotePort: rp, localChannel: channel, remoteChannel });
-          portsOf(sw.name).push({ port: p, channel, interfaceLabel: r.label, physicalAlias, kind: 'isl', side, remote: r.remoteNode, remotePort: r.remotePort, desc: r.desc, cableId: bid, lldp: r.lldpStatus });
-        } else {
-          portsOf(sw.name).push({ port: p, channel, interfaceLabel: r.label, physicalAlias, kind: 'isl', side, remote: r.remoteNode, remotePort: r.remotePort, desc: r.desc, cableId, lldp: r.lldpStatus });
-          if (!islSeen.has(cableId)) {
-            islSeen.add(cableId);
+        const bundleId = lagOf(r.lag)?.isl
+          ? addIslBundleMember({ bundles: islBundles, node: sw.name, row: r, side, localPort: p, remotePort: rp, localChannel: channel, remoteChannel })
+          : undefined;
+        portsOf(sw.name).push({ port: p, channel, interfaceLabel: r.label, physicalAlias, kind: 'isl', side, remote: r.remoteNode, remotePort: r.remotePort, desc: r.desc, cableId: bundleId ?? cableId, lldp: r.lldpStatus, state });
+        if (!bundleId) {
+          const lldp = r.lldpStatus ?? 'none';
+          const cable = islCables.get(cableId);
+          if (cable) {
+            cable.lldp = cableLldp(cable.lldp ?? 'none', lldp);
+            cable.state = worseState(cable.state ?? 'unknown', state);
+          } else {
             const child = tier(sw.name) >= tier(r.remoteNode) ? sw.name : r.remoteNode;
             const parent = child === sw.name ? r.remoteNode : sw.name;
             const childPort = child === sw.name ? p : rp;
             const parentPort = child === sw.name ? rp : p;
             const childChannel = child === sw.name ? channel : remoteChannel;
             const parentChannel = child === sw.name ? remoteChannel : channel;
+            const data: CableEdgeData = {
+              kind: 'isl',
+              a: shortPortLabel(child === sw.name ? r.label : r.remotePort),
+              b: shortPortLabel(child === sw.name ? r.remotePort : r.label),
+              lldp,
+              state,
+              fast: compact,
+            };
+            islCables.set(cableId, data);
             rfEdges.push({
               id: cableId, source: child, target: parent, type: 'cable',
               sourceHandle: switchHandle(child, parent) ?? portHandle(childPort, childChannel),
               targetHandle: switchHandle(parent, child, true) ?? `${portHandle(parentPort, parentChannel)}t`,
-              data: {
-                kind: 'isl',
-                a: shortPortLabel(child === sw.name ? r.label : r.remotePort),
-                b: shortPortLabel(child === sw.name ? r.remotePort : r.label),
-                lldp: r.lldpStatus,
-                fast: compact,
-              },
+              data,
             });
             link(cableId, child, parent, [`${child}:${childPort}${childChannel ? `_${childChannel}` : ''}`, `${parent}:${parentPort}${parentChannel ? `_${parentChannel}` : ''}`]);
           }
         }
       } else if (r.type === 'edge') {
-        const name = r.peer || r.remoteNode || '';
+        const name = r.remoteNode || r.peer || '';
         if (compact) {
           addCompactEndpointPort({ node: sw.name, row: r, port: p, remoteName: name, lag: lagOf(r.lag), ports: portsOf(sw.name) });
           hay(sw.name).push(r.label);

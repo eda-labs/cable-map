@@ -1,20 +1,17 @@
 import { memo } from 'react';
 import { BaseEdge, EdgeLabelRenderer, Position, type EdgeProps } from '@xyflow/react';
-import { CABLE_COLOR, LLDP_COLOR, type CableKind } from '../graph';
+import { CABLE_DASH_OFF, CABLE_DASH_ON, linkColor, linkDashed, type CableEdgeData } from '../graph';
 import { useTrace, type Mode } from '../trace';
 import { useLldp } from '../lldp';
 import { useGroupedEdges } from './edgeRoute';
-import type { LldpStatus } from '../domain/topology/contract';
 import { cableRoute } from './edgeGeometry';
-
-type Data = { kind: CableKind; a: string; b: string; count?: number; lldp?: LldpStatus; forceOn?: boolean; fast?: boolean };
 
 // One physical cable. Routed handle-to-handle (port cell -> port cell / endpoint).
 // Idle: a thin coloured thread. Traced: thick + fully opaque with both end labels shown
 // right at their ports so the cabling tech can read source and destination at once.
 function CableEdge(props: EdgeProps) {
   const { id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data } = props;
-  const d = data as Data;
+  const d = data as CableEdgeData;
   const traceBits = useTrace((s) => [
     s.any ? '1' : '0',
     s.edges.has(id) ? '1' : '0',
@@ -29,9 +26,9 @@ function CableEdge(props: EdgeProps) {
   // only label when a SMALL trace is active (single cable / LAG) — tracing a whole
   // switch lights 8-20 cables and stacked end labels would just be noise.
   const showLabel = (traced || !!d.forceOn) && smallTrace;
-  // LLDP overlay recolours every cable by neighbour-confirmation status instead of kind.
   const lldpOn = useLldp();
-  const color = lldpOn ? LLDP_COLOR[d.lldp ?? 'none'] : CABLE_COLOR[d.kind];
+  const color = linkColor(d.kind, lldpOn, d.lldp, d.state);
+  const dashed = linkDashed(lldpOn, d.lldp, d.state);
   const grouped = useGroupedEdges();
 
   // A same-tier peer link (leaf↔leaf ISL) has both ends on the top side at the same height,
@@ -49,6 +46,7 @@ function CableEdge(props: EdgeProps) {
       <BaseEdge id={id} path={route.path} interactionWidth={14}
         style={{
           stroke: color,
+          strokeDasharray: dashed ? `${CABLE_DASH_ON} ${CABLE_DASH_OFF}` : undefined,
           strokeWidth: (on ? 2.6 : 1.1) + (count > 1 ? 1 : 0),
           opacity: dim ? 0.12 : on ? 1 : 'var(--edge-idle)',
           transition: 'stroke-width 120ms, opacity 120ms',

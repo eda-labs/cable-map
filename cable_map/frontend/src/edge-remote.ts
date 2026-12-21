@@ -1,1 +1,1 @@
-export { edgeRemote, useEdgeRemote } from './stores/edgeRemote';
+export { edgeFarEnd, edgeRemote, useEdgeRemote } from './stores/edgeRemote';

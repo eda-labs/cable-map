@@ -7,4 +7,4 @@ packages:
       // Code generated from operators/cable-map/internal/topology/contract.go by tygo. DO NOT EDIT.
       // Regenerate with `make ts-contract`.
       /* eslint-disable */
-      export type LldpStatus = 'ok' | 'mismatch' | 'none';
+      export type LldpStatus = 'ok' | 'present' | 'mismatch' | 'none';

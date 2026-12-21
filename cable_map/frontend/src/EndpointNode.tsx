@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { CABLE_COLOR, LLDP_COLOR, type EndpointData } from './graph';
+import { linkColor, linkDashed, type EndpointData } from './graph';
 import { trace, useTrace, modeFor } from './trace';
 import { useLldp } from './lldp';
 
@@ -11,12 +11,14 @@ function EndpointNode({ id, data }: NodeProps) {
   const d = data as EndpointData;
   const renderHandles = d.renderHandles !== false;
   const lldpOn = useLldp();
-  const color = lldpOn ? LLDP_COLOR[d.lldp ?? 'none'] : CABLE_COLOR[d.kind];
+  const color = linkColor(d.kind, lldpOn, d.lldp, d.state);
+  const dashed = linkDashed(lldpOn, d.lldp, d.state);
   const mode = useTrace(modeFor((s) => s.nodes.has(id)));
   const kindWord = d.kind === 'mlag' ? 'ESI / multihomed' : d.kind === 'lag' ? 'local LAG' : 'edge';
   const title =
     `${d.full}\n${kindWord}${d.lacp ? ' · LACP' : ''}${d.mode ? ' · ' + d.mode : ''}` +
-    `\n${d.members} member${d.members > 1 ? 's' : ''} → ${d.leaves.join(', ')}`;
+    `\n${d.members} member${d.members > 1 ? 's' : ''} → ${d.leaves.join(', ')}` +
+    (d.state && d.state !== 'unknown' ? `\n${d.state}` : '');
 
   return (
     <div
@@ -29,7 +31,7 @@ function EndpointNode({ id, data }: NodeProps) {
         position: 'relative', width: 112, boxSizing: 'border-box',
         display: 'flex', alignItems: 'center', gap: 5, padding: '3px 6px',
         borderRadius: 5, background: 'var(--panel)',
-        border: `1px solid ${mode === 'on' ? color : 'var(--line)'}`,
+        border: dashed ? `1px dashed ${color}` : `1px solid ${mode === 'on' ? color : 'var(--line)'}`,
         opacity: mode === 'dim' ? 0.3 : 1, transition: 'opacity 140ms, border-color 140ms',
         cursor: 'pointer',
       }}

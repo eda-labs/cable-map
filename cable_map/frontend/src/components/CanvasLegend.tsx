@@ -7,15 +7,15 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import CloseIcon from '@mui/icons-material/CloseOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
-import { CABLE_COLOR, LLDP_COLOR } from '../graph';
+import {
+  CABLE_COLOR, CABLE_LABEL, OVERLAY_COLOR, OVERLAY_LABEL, overlayDashed, type CableKind, type OverlayStatus,
+} from '../graph';
 import { useLldp } from '../lldp';
 
-const LEGEND: Array<[string, string]> = [
-  ['InterSwitch', CABLE_COLOR.isl], ['Edge', CABLE_COLOR.edge], ['Local LAG', CABLE_COLOR.lag], ['Multihome LAG', CABLE_COLOR.mlag],
-];
-const LLDP_LEGEND: Array<[string, string]> = [
-  ['LLDP confirmed', LLDP_COLOR.ok], ['Mismatch', LLDP_COLOR.mismatch], ['No neighbor', LLDP_COLOR.none],
-];
+const LEGEND = (['isl', 'edge', 'lag', 'mlag'] satisfies CableKind[])
+  .map((kind): [string, string, boolean?] => [CABLE_LABEL[kind], CABLE_COLOR[kind]]);
+const OVERLAY_LEGEND = (['ok', 'present', 'mismatch', 'degraded', 'down', 'none'] satisfies OverlayStatus[])
+  .map((status): [string, string, boolean?] => [OVERLAY_LABEL[status], OVERLAY_COLOR[status], overlayDashed(status)]);
 
 export default function CanvasLegend() {
   const [legendOpen, setLegendOpen] = useState(true);
@@ -33,17 +33,24 @@ export default function CanvasLegend() {
               </IconButton>
             </Tooltip>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, mb: 0.75 }}>
-              {(lldpOn ? LLDP_LEGEND : LEGEND).map(([label, swatch]) => (
+              {(lldpOn ? OVERLAY_LEGEND : LEGEND).map(([label, swatch, dashed]) => (
                 <Box key={label} sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                  <Box sx={{ width: 14, height: 6, borderRadius: 2, bgcolor: swatch }} />
+                  {dashed
+                    ? <Box sx={{ width: 16, borderTop: `3px dashed ${swatch}` }} />
+                    : <Box sx={{ width: 14, height: 6, borderRadius: 2, bgcolor: swatch }} />}
                   <Typography variant="caption" sx={{ color: 'text.primary', fontWeight: 500 }}>{label}</Typography>
                 </Box>
               ))}
             </Box>
             {lldpOn ? (
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                LLDP overlay — cables coloured by neighbour match vs the configured remote
-              </Typography>
+              <Box sx={{ display: 'flex', flexDirection: 'column' }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                  Match / Mismatch: LLDP neighbor vs configured remote
+                </Typography>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                  Present: LLDP neighbor seen, not checked
+                </Typography>
+              </Box>
             ) : (
               <Box sx={{ display: 'flex', flexDirection: 'column' }}>
                 <Typography variant="caption" sx={{ color: 'text.secondary' }}>

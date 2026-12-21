@@ -1,10 +1,12 @@
-import type { LldpStatus } from '../domain/topology/contract';
 import { pointAtFraction, type XY } from '../edges/edgeGeometry';
-import { CABLE_COLOR, LLDP_COLOR } from '../graph/constants';
-import type { CableKind } from '../graph/types';
+import { linkColor, linkDashed } from '../graph/constants';
+import type { CableEdgeData } from '../graph/types';
 import { resolveRgbColor } from './color';
 
-export const EDGE_VERTEX_STRIDE = 9; // a_pos(2) a_norm(2) a_color(4) a_half(1)
+// a_pos(2) a_norm(2) a_color(4) a_half(1) a_dist(1). a_dist is the distance along a dashed cable in
+// canvas units, or EDGE_SOLID.
+export const EDGE_VERTEX_STRIDE = 10;
+export const EDGE_SOLID = -1;
 
 export type EdgeDrawGeometry = {
   id: string;
@@ -13,8 +15,9 @@ export type EdgeDrawGeometry = {
   mnx: Float64Array;
   mny: Float64Array;
   ml: Float64Array;
-  kind?: CableKind;
-  lldp?: LldpStatus;
+  kind?: CableEdgeData['kind'];
+  lldp?: CableEdgeData['lldp'];
+  state?: CableEdgeData['state'];
   cnt: number;
   forceOn: boolean;
   a?: string;
@@ -62,7 +65,7 @@ export function buildEdgeVertices({
 
   const vertices = new Float32Array(totalVerts * EDGE_VERTEX_STRIDE);
   let o = 0;
-  const push = (x: number, y: number, nx: number, ny: number, col: [number, number, number], alpha: number, half: number) => {
+  const push = (x: number, y: number, nx: number, ny: number, col: [number, number, number], alpha: number, half: number, dist: number) => {
     vertices[o++] = x;
     vertices[o++] = y;
     vertices[o++] = nx;
@@ -72,26 +75,31 @@ export function buildEdgeVertices({
     vertices[o++] = col[2];
     vertices[o++] = alpha;
     vertices[o++] = half;
+    vertices[o++] = dist;
   };
 
   const labels: EdgeDrawLabel[] = [];
   for (const g of ordered) {
     const on = tracedEdges.has(g.id) || g.forceOn;
     const dim = traceAny && !on;
-    const css = lldpOn ? LLDP_COLOR[g.lldp ?? 'none'] : CABLE_COLOR[g.kind ?? 'isl'];
+    const css = linkColor(g.kind ?? 'isl', lldpOn, g.lldp, g.state);
     const col = resolveRgbColor(css, theme);
     const alpha = dim ? 0.12 : on ? 1 : 0.55;
     const half = ((on ? 2.6 : 1.1) + (g.cnt > 1 ? 1 : 0)) / 2;
     const { pts, mnx, mny, ml, n } = g;
+    const dashed = linkDashed(lldpOn, g.lldp, g.state);
+    let dp = dashed ? 0 : EDGE_SOLID;
     for (let i = 0; i < n - 1; i++) {
       const p = pts[i], q = pts[i + 1];
       const mi = half * ml[i], mj = half * ml[i + 1];
-      push(p.x, p.y, mnx[i], mny[i], col, alpha, mi);
-      push(p.x, p.y, -mnx[i], -mny[i], col, alpha, mi);
-      push(q.x, q.y, mnx[i + 1], mny[i + 1], col, alpha, mj);
-      push(p.x, p.y, -mnx[i], -mny[i], col, alpha, mi);
-      push(q.x, q.y, -mnx[i + 1], -mny[i + 1], col, alpha, mj);
-      push(q.x, q.y, mnx[i + 1], mny[i + 1], col, alpha, mj);
+      const dq = dashed ? dp + Math.hypot(q.x - p.x, q.y - p.y) : EDGE_SOLID;
+      push(p.x, p.y, mnx[i], mny[i], col, alpha, mi, dp);
+      push(p.x, p.y, -mnx[i], -mny[i], col, alpha, mi, dp);
+      push(q.x, q.y, mnx[i + 1], mny[i + 1], col, alpha, mj, dq);
+      push(p.x, p.y, -mnx[i], -mny[i], col, alpha, mi, dp);
+      push(q.x, q.y, -mnx[i + 1], -mny[i + 1], col, alpha, mj, dq);
+      push(q.x, q.y, mnx[i + 1], mny[i + 1], col, alpha, mj, dq);
+      dp = dq;
     }
     if (lite) continue;
     if (g.cnt > 1) {
@@ -105,5 +113,5 @@ export function buildEdgeVertices({
     }
   }
 
-  return { vertices: vertices.subarray(0, o), vertexCount: o / EDGE_VERTEX_STRIDE, labels };
+  return { vertices, vertexCount: totalVerts, labels };
 }

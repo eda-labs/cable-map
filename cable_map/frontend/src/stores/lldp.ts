@@ -1,6 +1,5 @@
-// Tiny external store for the LLDP overlay toggle. When on, edges and ports recolour by
-// their LLDP status (green = neighbour confirms the cabling, red = mismatch, grey = no
-// neighbour seen) instead of by cable kind.
+// Tiny external store for the "Live state" overlay toggle. When on, edges and ports recolour by
+// link state and LLDP result (see overlayStatus) instead of by cable kind.
 import { createExternalStore } from './createExternalStore';
 
 const store = createExternalStore(false);

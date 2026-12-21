@@ -1,9 +1,14 @@
+import type { Row } from '../domain/topology/contract';
 import { createExternalStore } from './createExternalStore';
 
 const KEY = 'cable-map-edge-remote';
 const SEP = ' ';
 type Field = 'node' | 'port';
 type Store = Record<string, string>;
+
+// EDA's own value for a row's far end, used where the user has typed nothing.
+export const edgeFarEnd = (row: Pick<Row, 'remoteNode' | 'remotePort' | 'peer'>, field: Field): string =>
+  (field === 'node' ? row.remoteNode || row.peer || '' : row.remotePort);
 
 const keyFor = (nodeId: string, port: string, field: Field) => `${nodeId}${SEP}${port}${SEP}${field}`;
 const nodeOf = (k: string) => k.slice(0, k.indexOf(SEP));

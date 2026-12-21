@@ -10,9 +10,11 @@ import TableCell from '@mui/material/TableCell';
 import Link from '@mui/material/Link';
 import FrontPanel from './FrontPanel';
 import RemoteCell from './RemoteCell';
+import { edgeFarEnd } from './edge-remote';
 import { cageKey, detailedPortLabel } from './domain/ports/interfaceNames';
 import { slottedOf } from './domain/ports/frontPanelMeta';
 import type { Node, Row } from './domain/topology/contract';
+import { LINK_STATE_COLOR, LLDP_TEXT_COLOR, linkStateOf } from './domain/topology/linkState';
 import { stencilFor, componentsOf } from './stencil';
 
 type Props = {
@@ -43,7 +45,7 @@ export default function NodeView({ node, rows, showHeader = true, interactive = 
   const stencil = stencilFor(node.platform, componentsOf(node.raw));
   const slotted = slottedOf(stencil);
   // a cabled port whose link isn't up stays uncoloured (grey)
-  const occupied = rows.filter((r) => r.operationalState?.toLowerCase() === 'up')
+  const occupied = rows.filter((r) => linkStateOf(r.operationalState) === 'up')
     .map((r) => cageKey(r.label, slotted, stencil)).filter((c): c is string => c != null);
   // natural order: digit runs compare numerically (ethernet-1-2 before ethernet-1-10), slot-aware
   const sorted = rows.toSorted((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
@@ -72,7 +74,7 @@ export default function NodeView({ node, rows, showHeader = true, interactive = 
         <Table size="small" stickyHeader={fillHeight} sx={{ '& .MuiTableCell-root': { borderColor: 'divider' } }}>
           <TableHead>
             <TableRow>
-              {['Port', 'Description', 'Type', 'Remote node', 'Remote port', 'LLDP neighbor'].map((h) => (
+              {['Port', 'Description', 'Type', 'Remote node', 'Remote port', 'State', 'LLDP neighbor'].map((h) => (
                 <TableCell key={h} sx={{ fontWeight: 600, bgcolor: 'background.paper' }}>{h}</TableCell>
               ))}
             </TableRow>
@@ -95,10 +97,12 @@ export default function NodeView({ node, rows, showHeader = true, interactive = 
                   {r.type === 'edge' ? (
                     <>
                       <TableCell>
-                        <RemoteCell nodeId={node.name} port={r.label} field="node" placeholder="remote node…" editable={interactive} />
+                        <RemoteCell nodeId={node.name} port={r.label} field="node" placeholder="remote node…" editable={interactive}
+                          fallback={edgeFarEnd(r, 'node')} />
                       </TableCell>
                       <TableCell>
-                        <RemoteCell nodeId={node.name} port={r.label} field="port" placeholder="remote port…" editable={interactive} />
+                        <RemoteCell nodeId={node.name} port={r.label} field="port" placeholder="remote port…" editable={interactive}
+                          fallback={edgeFarEnd(r, 'port')} />
                       </TableCell>
                     </>
                   ) : (
@@ -119,10 +123,15 @@ export default function NodeView({ node, rows, showHeader = true, interactive = 
                     </>
                   )}
                   <TableCell>
+                    {r.operationalState
+                      ? <Box component="span" sx={{ color: LINK_STATE_COLOR[linkStateOf(r.operationalState)] }}>{r.operationalState}</Box>
+                      : blank}
+                  </TableCell>
+                  <TableCell>
                     {r.lldpStatus === 'mismatch'
-                      ? <Box component="span" color="error.main" sx={{ fontWeight: 600 }}>⚠ {r.lldpPeer}</Box>
+                      ? <Box component="span" sx={{ color: LLDP_TEXT_COLOR.mismatch, fontWeight: 600 }}>⚠ {r.lldpPeer}</Box>
                       : r.lldpPeer
-                        ? <Box component="span" color="success.main">{r.lldpPeer}</Box>
+                        ? <Box component="span" sx={{ color: LLDP_TEXT_COLOR[r.lldpStatus] }}>{r.lldpPeer}</Box>
                         : blank}
                   </TableCell>
                 </TableRow>

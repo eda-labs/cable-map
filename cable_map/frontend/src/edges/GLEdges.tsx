@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore, useStoreApi, useReactFlow, useNodesInitialized, Position, type Edge as RFEdge, type InternalNode, type Node as RFNode } from '@xyflow/react';
-import { COMPACT_SWITCH_H, COMPACT_SWITCH_W, switchPortCenter, type CableKind, type SwitchData } from '../graph';
-import type { LldpStatus } from '../domain/topology/contract';
+import {
+  CABLE_DASH_OFF, CABLE_DASH_ON, COMPACT_SWITCH_H, COMPACT_SWITCH_W, switchPortCenter, type CableEdgeData, type SwitchData,
+} from '../graph';
+import { linkHover } from '../stores/linkHover';
 import { trace, useTrace } from '../trace';
 import { useLldp } from '../lldp';
 import { useGroupedEdges } from './edgeRoute';
@@ -22,7 +24,6 @@ import { linkProgram } from '../webgl/program';
 // Cable hover/click is hit-tested off the polylines (pane pointer events); the ×N + traced-endpoint
 // labels render as a small HTML overlay (crisp text, only the active few) over the GL lines.
 
-type Data = { kind: CableKind; a?: string; b?: string; count?: number; lldp?: LldpStatus; forceOn?: boolean };
 type Pt = { x: number; y: number; pos: Position };
 type Hit = { id: string; pts: XY[]; minX: number; minY: number; maxX: number; maxY: number };
 type HitIndex = { cellSize: number; cells: Map<string, Hit[]>; byId: Map<string, Hit> };
@@ -39,22 +40,30 @@ attribute vec2 a_pos;
 attribute vec2 a_norm;
 attribute vec4 a_color;
 attribute float a_half;
+attribute float a_dist;
 uniform vec2 u_translate;
 uniform float u_zoom;
 uniform float u_dpr;
 uniform vec2 u_resolution;
 varying vec4 v_color;
+varying float v_dist;
 void main() {
   vec2 screen = a_pos * u_zoom + u_translate + a_norm * a_half; // CSS px (half-width offset in screen space)
   vec2 clip = (screen * u_dpr) / u_resolution * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
   v_color = a_color;
+  v_dist = a_dist;
 }`;
 
 const FRAG = `
 precision highp float;
 varying vec4 v_color;
-void main() { gl_FragColor = vec4(v_color.rgb * v_color.a, v_color.a); }`;
+varying float v_dist;
+void main() {
+  // a solid cable carries a negative v_dist
+  if (v_dist >= 0.0 && mod(v_dist, ${CABLE_DASH_ON + CABLE_DASH_OFF}.0) > ${CABLE_DASH_ON}.0) discard;
+  gl_FragColor = vec4(v_color.rgb * v_color.a, v_color.a);
+}`;
 
 function handlePoint(node: InternalNode<RFNode> | undefined, handleId: string | null | undefined, kind: 'source' | 'target'): Pt | null {
   if (!node) return null;
@@ -280,6 +289,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
       a_norm: context.getAttribLocation(p, 'a_norm'),
       a_color: context.getAttribLocation(p, 'a_color'),
       a_half: context.getAttribLocation(p, 'a_half'),
+      a_dist: context.getAttribLocation(p, 'a_dist'),
       u_translate: context.getUniformLocation(p, 'u_translate'),
       u_zoom: context.getUniformLocation(p, 'u_zoom'),
       u_dpr: context.getUniformLocation(p, 'u_dpr'),
@@ -319,7 +329,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
         const s = handlePoint(nodeLookup.get(e.source), e.sourceHandle, 'source') ?? computedPoint(nodesById.get(String(e.source)), e.sourceHandle);
         const t = handlePoint(nodeLookup.get(e.target), e.targetHandle, 'target') ?? computedPoint(nodesById.get(String(e.target)), e.targetHandle);
         if (!s || !t) continue;
-        const d = e.data as Data | undefined;
+        const d = e.data as CableEdgeData | undefined;
         const peerArch = d?.kind === 'isl' && s.pos === Position.Top && t.pos === Position.Top;
         const sDx = grouped ? (stemOffsets(e.source).get(e.sourceHandle ?? '') ?? 0) : 0;
         const tDx = grouped ? (stemOffsets(e.target).get((e.targetHandle ?? '').replace(/t$/, '')) ?? 0) : 0;
@@ -341,7 +351,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
             else { mx /= l; my /= l; const cos = mx * outx + my * outy; mnx[i] = mx; mny[i] = my; ml[i] = 1 / (cos < 0.25 ? 0.25 : cos); if (ml[i] > 4) ml[i] = 4; } // miter limit
           }
         }
-        geom.push({ id: e.id, pts, n, mnx, mny, ml, kind: d?.kind, lldp: d?.lldp, cnt: d?.count ?? 1, forceOn: !!d?.forceOn, a: d?.a, b: d?.b });
+        geom.push({ id: e.id, pts, n, mnx, mny, ml, kind: d?.kind, lldp: d?.lldp, state: d?.state, cnt: d?.count ?? 1, forceOn: !!d?.forceOn, a: d?.a, b: d?.b });
       }
       hitIndexRef.current = buildHitIndex(geom, lite);
       geomCache.current = { edges, nodes, posHash, grouped, geom };
@@ -434,6 +444,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
       context.enableVertexAttribArray(a.a_norm); context.vertexAttribPointer(a.a_norm, 2, context.FLOAT, false, stride, 8);
       context.enableVertexAttribArray(a.a_color); context.vertexAttribPointer(a.a_color, 4, context.FLOAT, false, stride, 16);
       context.enableVertexAttribArray(a.a_half); context.vertexAttribPointer(a.a_half, 1, context.FLOAT, false, stride, 32);
+      context.enableVertexAttribArray(a.a_dist); context.vertexAttribPointer(a.a_dist, 1, context.FLOAT, false, stride, 36);
       context.drawArrays(context.TRIANGLES, 0, vertexCount);
     };
     drawBuffer(baseBuf.current, baseCount.current);
@@ -492,8 +503,9 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
       if (current && currentD <= tolerance && currentD <= bestD + (0.5 / zoom)) return current;
       return best;
     };
-    const setHover = (id: string | null) => {
+    const setHover = (id: string | null, x = 0, y = 0) => {
       const p = pointerRef.current;
+      linkHover.set(id, x, y);
       if (id === p.lastHover) return;
       p.lastHover = id;
       const cancelPendingTrace = () => {
@@ -533,6 +545,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
     const overNode = (t: EventTarget | null) => !!(t as Element | null)?.closest?.('.react-flow__node');
     const clearLocalHover = () => {
       pointerRef.current.lastHover = null;
+      linkHover.set(null);
       pane.style.cursor = '';
       if (hoverTraceTimerRef.current != null) {
         window.clearTimeout(hoverTraceTimerRef.current);
@@ -566,7 +579,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
         if (!latest.active || latest.overNode) return;
         const id = pick(latest.x, latest.y);
         pane.style.cursor = id ? 'pointer' : ''; // pointer over a cable, like React Flow's SVG edges
-        setHover(id);
+        setHover(id, latest.x, latest.y);
       });
     };
     const onLeave = () => {
@@ -593,7 +606,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
       if (!p.active || p.overNode) return;
       const id = pick(p.x, p.y);
       pane.style.cursor = id ? 'pointer' : '';
-      setHover(id);
+      setHover(id, p.x, p.y);
     };
     pane.addEventListener('pointermove', onMove);
     pane.addEventListener('pointerleave', onLeave);
@@ -606,6 +619,7 @@ export default function GLEdges({ edges, dark, nodes, lite = false, onUnavailabl
       if (activeTraceHoverRef.current != null) trace.hover(null);
       activeTraceHoverRef.current = null;
       pointerRef.current = { active: false, x: 0, y: 0, overNode: false, lastHover: null };
+      linkHover.set(null);
       repickRef.current = null;
       pane.removeEventListener('pointermove', onMove);
       pane.removeEventListener('pointerleave', onLeave);

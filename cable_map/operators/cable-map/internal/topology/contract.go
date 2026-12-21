@@ -5,7 +5,7 @@ package topology
 // This file is the SINGLE SOURCE OF TRUTH for the JSON contract the React frontend consumes.
 // `src/generated/topology.gen.ts` is generated from these structs by tygo (`make ts-contract`); never edit
 // the generated TS by hand. Field names + the load-bearing string literals ("interSwitch"/"edge",
-// "ok"/"mismatch"/"none", the "lag-" prefix, role values) must stay stable.
+// "ok"/"present"/"mismatch"/"none", the "lag-" prefix, role values) must stay stable.
 
 // Node is keyed by `name`; it carries its own cable table, breakouts, and the TopoNode CR in `raw`.
 type Node struct {
@@ -40,7 +40,7 @@ type Row struct {
 	Lag              string `json:"lag,omitempty"`                  // LAG resource name (lag-…) when bundled
 	Peer             string `json:"peer,omitempty"`                 // endpoint label for edge links with no remote node
 	OperationalState string `json:"operationalState,omitempty"`     // physical member state reported by EDA
-	LldpStatus       string `json:"lldpStatus" tstype:"LldpStatus"` // "ok" | "mismatch" | "none" — always emitted
+	LldpStatus       string `json:"lldpStatus" tstype:"LldpStatus"` // "ok" | "present" (neighbour seen, nothing to check it against) | "mismatch" | "none" — always emitted
 	LldpPeer         string `json:"lldpPeer,omitempty"`             // "node port[, node port]"
 }
 

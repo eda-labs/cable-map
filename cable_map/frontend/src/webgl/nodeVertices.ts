@@ -1,6 +1,6 @@
 import type { Node as RFNode } from '@xyflow/react';
 import {
-  switchPortCenter,
+  linkDashed, overlayStatus, switchPortCenter,
   type CableKind, type EndpointData, type PortInfo, type SwitchData,
 } from '../graph';
 import type { NodePalette, RgbaColor } from './color';
@@ -33,13 +33,13 @@ function pushBorder(vertices: number[], x: number, y: number, width: number, hei
 }
 
 function colorForPort(info: PortInfo, palette: NodePalette, lldp: boolean): RgbaColor {
-  if (lldp && (info.lldp === 'ok' || info.lldp === 'mismatch' || info.lldp === 'none')) return palette[info.lldp];
+  if (lldp && info.kind !== 'free') return palette[overlayStatus(info.lldp, info.state)];
   if (info.kind !== 'free') return palette[info.kind as CableKind];
   return palette.free;
 }
 
 function colorForEndpoint(data: EndpointData, palette: NodePalette, lldp: boolean): RgbaColor {
-  if (lldp && (data.lldp === 'ok' || data.lldp === 'mismatch' || data.lldp === 'none')) return palette[data.lldp];
+  if (lldp) return palette[overlayStatus(data.lldp, data.state)];
   return palette[data.kind];
 }
 
@@ -56,7 +56,7 @@ export function buildNodeVertices(nodes: RFNode[], palette: NodePalette, lldp: b
       const data = node.data as EndpointData;
       const color = colorForEndpoint(data, palette, lldp);
       pushRect(vertices, x, y, width, height, palette.line, 0.22);
-      pushRect(vertices, x, y, width, 4, color, 1);
+      if (!linkDashed(lldp, data.lldp, data.state)) pushRect(vertices, x, y, width, 4, color, 1); // a dashed status is outline only
       pushBorder(vertices, x, y, width, height, color);
       continue;
     }
@@ -72,7 +72,9 @@ export function buildNodeVertices(nodes: RFNode[], palette: NodePalette, lldp: b
       const color = colorForPort(port, palette, lldp);
       const portW = port.channel ? 3.5 : 5.5;
       const portH = 4.5;
-      pushRect(vertices, x + center.x - portW / 2, y + center.y - portH / 2, portW, portH, color, 1);
+      const left = x + center.x - portW / 2, top = y + center.y - portH / 2;
+      pushRect(vertices, left, top, portW, portH, color, 1);
+      if (linkDashed(lldp, port.lldp, port.state)) pushRect(vertices, left + 1, top + 1, portW - 2, portH - 2, palette.panel, 1);
     }
   }
 

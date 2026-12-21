@@ -588,6 +588,7 @@ func projIface(u *unstructured.Unstructured) topology.RawIface {
 			Interface:        mstr(m, "interface"),
 			NodeInterface:    mstr(m, "nodeInterface"),
 			OperationalState: mstr(m, "operationalState"),
+			LldpState:        mstr(m, "lldpOperationalState"),
 		}
 		if nbrs, ok := m["neighbors"].([]interface{}); ok {
 			for _, ni := range nbrs {
